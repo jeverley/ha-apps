@@ -3,22 +3,100 @@
 // a real Chromium (inside this container, origin http://localhost) through the
 // Firebase sign-in. The browser doing the reCAPTCHA is on localhost, which is an
 // authorised Firebase domain, so the token it mints is accepted.
+//
+// Diagnostic build: the HTTP server always starts first, Playwright is required
+// lazily, and startup runs a credential-free browser self-test. Everything is
+// logged to memory, /share/firebase_auto.log and GET /log so failures are visible
+// even when the container's stdout is not retrievable.
 
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
-const { chromium } = require("playwright");
 
 const PORT = parseInt(process.env.PORT || "8099", 10);
-const HEADLESS = process.env.HEADLESS === "1"; // ship headful (via xvfb); set for local tests
+// Headless by default: this build runs without xvfb. Set HEADLESS=0 only when a
+// display is available (a later headful build under xvfb).
+const HEADLESS = process.env.HEADLESS !== "0";
 const SHARE_FILE = "/share/firebase_refresh_token.txt";
+const LOG_FILE = "/share/firebase_auto.log";
 
-const UI = fs.readFileSync(path.join(__dirname, "ui.html"));
-const SIGNIN = fs.readFileSync(path.join(__dirname, "signin.html"));
+const UI = safeRead("ui.html");
+const SIGNIN = safeRead("signin.html");
 
 let session = { status: "idle", token: null, error: null };
 let browser = null;
 let page = null;
+let chromium = null;
+
+const logBuf = [];
+function log(...parts) {
+  const line = `${new Date().toISOString()} ${parts.map(String).join(" ")}`;
+  logBuf.push(line);
+  if (logBuf.length > 500) logBuf.shift();
+  try { console.log(line); } catch (e) {}
+  try { fs.appendFileSync(LOG_FILE, line + "\n"); } catch (e) {}
+}
+
+function safeRead(name) {
+  try { return fs.readFileSync(path.join(__dirname, name)); }
+  catch (e) { return Buffer.from(`<!doctype html><p>Missing ${name}: ${String(e)}`); }
+}
+
+const diag = {
+  node: process.version,
+  arch: process.arch,
+  platform: process.platform,
+  cwd: process.cwd(),
+  dirname: __dirname,
+  files: null,
+  playwrightRequire: null,
+  browserPath: null,
+  browserPathExists: null,
+  selfTest: "pending",
+  selfTestError: null,
+};
+
+function loadChromium() {
+  if (chromium) return chromium;
+  const pw = require("playwright"); // may throw; caller catches
+  chromium = pw.chromium;
+  return chromium;
+}
+
+async function selfTest() {
+  try { diag.files = fs.readdirSync(__dirname); } catch (e) { diag.files = String(e); }
+  try {
+    loadChromium();
+    diag.playwrightRequire = "ok";
+  } catch (e) {
+    diag.playwrightRequire = String(e && e.message ? e.message : e);
+    diag.selfTest = "failed";
+    diag.selfTestError = "require(playwright): " + diag.playwrightRequire;
+    log("SELFTEST require(playwright) FAILED:", diag.selfTestError);
+    return;
+  }
+  try {
+    diag.browserPath = chromium.executablePath();
+    diag.browserPathExists = fs.existsSync(diag.browserPath);
+    log("SELFTEST browser path", diag.browserPath, "exists=", diag.browserPathExists);
+  } catch (e) {
+    diag.browserPath = String(e);
+  }
+  try {
+    const b = await chromium.launch({
+      headless: HEADLESS,
+      args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"],
+    });
+    const v = b.version();
+    await b.close();
+    diag.selfTest = "ok";
+    log("SELFTEST launch OK, chromium", v, "headless=", HEADLESS);
+  } catch (e) {
+    diag.selfTest = "failed";
+    diag.selfTestError = String(e && e.message ? e.message : e);
+    log("SELFTEST launch FAILED:", diag.selfTestError);
+  }
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -38,7 +116,9 @@ async function pollUntil(statuses, timeoutMs) {
 
 async function startSignIn(email, password) {
   session = { status: "starting", token: null, error: null };
+  log("startSignIn requested");
   try {
+    loadChromium();
     if (!browser) {
       browser = await chromium.launch({
         headless: HEADLESS,
@@ -55,15 +135,17 @@ async function startSignIn(email, password) {
     if (!st) {
       session.status = "challenged";
       session.error = "Invisible reCAPTCHA did not pass within 60s (most likely challenged).";
+      log("challenged: no state transition within 60s");
       await cleanup();
       return;
     }
     if (st.s === "token") { await finishToken(st.tok); }
-    else if (st.s === "error") { session.status = "error"; session.error = st.err; await cleanup(); }
-    else { session.status = "sms_sent"; }
+    else if (st.s === "error") { session.status = "error"; session.error = st.err; log("page error:", st.err); await cleanup(); }
+    else { session.status = "sms_sent"; log("sms_sent"); }
   } catch (err) {
     session.status = "error";
     session.error = String(err && err.message ? err.message : err);
+    log("startSignIn error:", session.error);
     await cleanup();
   }
 }
@@ -79,6 +161,7 @@ async function submitCode(code) {
   } catch (err) {
     session.status = "error";
     session.error = String(err && err.message ? err.message : err);
+    log("submitCode error:", session.error);
   }
   await cleanup();
 }
@@ -86,9 +169,9 @@ async function submitCode(code) {
 async function finishToken(token) {
   session.status = "token";
   session.token = token;
-  console.log("FIREBASE_REFRESH_TOKEN:", token);
-  try { fs.writeFileSync(SHARE_FILE, token); console.log("Wrote", SHARE_FILE); }
-  catch (e) { console.log("Could not write /share:", String(e)); }
+  log("FIREBASE_REFRESH_TOKEN obtained (len " + String(token ? token.length : 0) + ")");
+  try { fs.writeFileSync(SHARE_FILE, token); log("Wrote", SHARE_FILE); }
+  catch (e) { log("Could not write /share:", String(e)); }
   await cleanup();
 }
 
@@ -116,6 +199,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && url === "/signin") return send(res, 200, "text/html; charset=utf-8", SIGNIN);
   if (req.method === "GET" && url === "/status")
     return send(res, 200, "application/json", JSON.stringify({ status: session.status, token: session.token, error: session.error }));
+  if (req.method === "GET" && url === "/diag")
+    return send(res, 200, "application/json", JSON.stringify(diag, null, 2));
+  if (req.method === "GET" && url === "/log")
+    return send(res, 200, "text/plain; charset=utf-8", logBuf.join("\n"));
   if (req.method === "POST" && url === "/start") {
     const b = await body(req);
     send(res, 200, "application/json", '{"ok":true}');
@@ -132,4 +219,10 @@ const server = http.createServer(async (req, res) => {
   return send(res, 200, "text/html; charset=utf-8", UI);
 });
 
-server.listen(PORT, "0.0.0.0", () => console.log(`Firebase auto sign-in listening on ${PORT} (headless=${HEADLESS})`));
+server.listen(PORT, "0.0.0.0", () => {
+  log(`Firebase auto sign-in listening on ${PORT} (headless=${HEADLESS}) node ${process.version} ${process.arch}`);
+  selfTest(); // credential-free; records whether Chromium launches at all
+});
+
+process.on("uncaughtException", (e) => log("uncaughtException:", String(e && e.stack ? e.stack : e)));
+process.on("unhandledRejection", (e) => log("unhandledRejection:", String(e && e.stack ? e.stack : e)));

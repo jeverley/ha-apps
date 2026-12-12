@@ -9,4 +9,4 @@ RUN npm install --omit=dev
 COPY server.js signin.html ui.html ./
 
 ENV PORT=8099
-CMD [ "xvfb-run", "-a", "node", "server.js" ]
+CMD [ "node", "server.js" ]

@@ -37,6 +37,9 @@ not logged.</p>
 <p id="status"></p>
 <textarea id="out" rows="6" readonly class="hide"></textarea>
 
+<p class="muted"><a href="#" id="showdiag">Show diagnostics / log</a></p>
+<textarea id="diag" rows="10" readonly class="hide"></textarea>
+
 <script>
   function $(id){ return document.getElementById(id); }
   function setStatus(t, cls){ $('status').textContent = t; $('status').className = cls || ''; }
@@ -65,6 +68,15 @@ not logged.</p>
   $('verify').onclick = async function(){
     setStatus('Submitting code ' + String.fromCharCode(8230));
     await fetch('code', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ code: $('code').value.trim() }) });
+  };
+  $('showdiag').onclick = async function(e){
+    e.preventDefault();
+    try {
+      var d = await (await fetch('diag')).text();
+      var l = await (await fetch('log')).text();
+      $('diag').classList.remove('hide');
+      $('diag').value = '=== diagnostics ===\n' + d + '\n\n=== log ===\n' + l;
+    } catch(err){ $('diag').classList.remove('hide'); $('diag').value = String(err); }
   };
 </script>
 </body></html>
