@@ -1,5 +1,5 @@
 name: Firebase Sign-in (prototype)
-version: "0.1.0"
+version: "0.1.1"
 slug: firebase_signin
 description: In-browser Firebase sign-in to obtain an account refresh token (Pod Point preset by default; any Firebase project via Custom)
 url: https://github.com/jeverley/ha-apps

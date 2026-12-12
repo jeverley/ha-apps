@@ -1,7 +1,4 @@
-ARG BUILD_FROM
-FROM ${BUILD_FROM}
-
-RUN apk add --no-cache python3
+FROM python:3.12-alpine
 
 COPY server.py /opt/server.py
 COPY www /opt/www
