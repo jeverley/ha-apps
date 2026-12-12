@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>signin</title></head>
+<body>
+<div id="recaptcha"></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script>
+  // Driven by the add-on via Playwright. Exposes state on window.* and two
+  // entry points: startSignIn(email, password) and submitCode(code).
+  window.__ready = false;
+  window.__state = "idle";   // idle|running|sms_sent|verifying|token|error
+  window.__token = null;
+  window.__error = null;
+
+  var CONFIG = {
+    apiKey: "AIzaSyAU7NDaHNITO2RW-gZaZ0R951syV80ZZc8",
+    authDomain: "opencharge-mobile-app-e376b.firebaseapp.com",
+    projectId: "opencharge-mobile-app-e376b"
+  };
+
+  function fail(prefix, err) {
+    window.__error = prefix + " " + ((err && err.code) ? err.code : "") + " " + ((err && err.message) ? err.message : String(err));
+    window.__state = "error";
+  }
+
+  var auth, verifier, resolver = null, vid = null;
+  try {
+    firebase.initializeApp(CONFIG);
+    auth = firebase.auth();
+    // Invisible reCAPTCHA: runs automatically during verifyPhoneNumber and may
+    // pass with no interaction on a low-risk session.
+    verifier = new firebase.auth.RecaptchaVerifier("recaptcha", { size: "invisible" });
+    window.__ready = true;
+  } catch (e) { fail("init", e); }
+
+  window.startSignIn = function (email, password) {
+    window.__state = "running";
+    auth.signInWithEmailAndPassword(email, password).then(function (cred) {
+      window.__token = cred.user.refreshToken;   // account without MFA
+      window.__state = "token";
+    }).catch(function (err) {
+      if (err.code === "auth/multi-factor-auth-required") {
+        resolver = err.resolver;
+        var hint = resolver.hints[0];
+        var provider = new firebase.auth.PhoneAuthProvider();
+        provider.verifyPhoneNumber({ multiFactorHint: hint, session: resolver.session }, verifier)
+          .then(function (id) { vid = id; window.__state = "sms_sent"; })
+          .catch(function (e) { fail("sms", e); });
+      } else {
+        fail("signin", err);
+      }
+    });
+  };
+
+  window.submitCode = function (code) {
+    window.__state = "verifying";
+    try {
+      var cred = firebase.auth.PhoneAuthProvider.credential(vid, code);
+      var assertion = firebase.auth.PhoneMultiFactorGenerator.assertion(cred);
+      resolver.resolveSignIn(assertion).then(function (uc) {
+        window.__token = uc.user.refreshToken;
+        window.__state = "token";
+      }).catch(function (e) { fail("verify", e); });
+    } catch (e) { fail("verify", e); }
+  };
+</script>
+</body></html>

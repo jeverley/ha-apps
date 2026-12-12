@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firebase sign-in (automatic)</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:520px;margin:16px auto;padding:0 16px;line-height:1.5;color:#1b1b1b}
+  label{display:block;margin:10px 0 2px;font-weight:600}
+  input{width:100%;box-sizing:border-box;padding:10px;font-size:16px}
+  button{padding:10px 16px;font-size:16px;margin-top:12px;cursor:pointer}
+  .hide{display:none}.ok{color:#137333}.err{color:#c5221f;white-space:pre-wrap}
+  #out{width:100%;box-sizing:border-box;font-family:monospace;font-size:12px;margin-top:8px}
+  #status{min-height:1.4em;margin-top:10px}
+  .muted{color:#555;font-size:13px}
+</style></head>
+<body>
+<h2>Firebase sign-in (automatic)</h2>
+<p class="muted">The add-on signs in inside its own container (origin <code>localhost</code>) and
+tries an invisible reCAPTCHA. If Google challenges it, this will time out and report back; then
+we switch to the streamed version. Your password goes to the add-on and on to Google only; it is
+not logged.</p>
+
+<div id="step1">
+  <label for="email">Email</label>
+  <input id="email" type="email" autocomplete="username">
+  <label for="password">Password</label>
+  <input id="password" type="password" autocomplete="current-password">
+  <button id="start">Start sign-in</button>
+</div>
+
+<div id="step2" class="hide">
+  <label for="code">SMS code</label>
+  <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit code">
+  <button id="verify">Verify</button>
+</div>
+
+<p id="status"></p>
+<textarea id="out" rows="6" readonly class="hide"></textarea>
+
+<script>
+  function $(id){ return document.getElementById(id); }
+  function setStatus(t, cls){ $('status').textContent = t; $('status').className = cls || ''; }
+  var poll = null;
+
+  function startPolling(){
+    if (poll) return;
+    poll = setInterval(async function(){
+      try {
+        var r = await fetch('status'); var s = await r.json();
+        if (s.status === 'running' || s.status === 'starting') setStatus('Signing in inside the add-on ' + String.fromCharCode(8230));
+        else if (s.status === 'sms_sent'){ setStatus('Text sent. Enter the code.'); $('step1').classList.add('hide'); $('step2').classList.remove('hide'); }
+        else if (s.status === 'verifying') setStatus('Verifying the code ' + String.fromCharCode(8230));
+        else if (s.status === 'token'){ clearInterval(poll); poll=null; $('out').classList.remove('hide'); $('out').value = s.token; setStatus('Signed in. Copy the token below (also in the app log and /share).', 'ok'); $('step1').classList.add('hide'); $('step2').classList.add('hide'); }
+        else if (s.status === 'challenged'){ clearInterval(poll); poll=null; setStatus('reCAPTCHA was challenged, so the invisible long-shot did not work:\n' + (s.error||'') + '\nWe will switch to the streamed version.', 'err'); }
+        else if (s.status === 'error'){ clearInterval(poll); poll=null; setStatus('Failed:\n' + (s.error||''), 'err'); }
+      } catch(e){}
+    }, 1500);
+  }
+
+  $('start').onclick = async function(){
+    setStatus('Starting ' + String.fromCharCode(8230));
+    await fetch('start', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ email: $('email').value.trim(), password: $('password').value }) });
+    startPolling();
+  };
+  $('verify').onclick = async function(){
+    setStatus('Submitting code ' + String.fromCharCode(8230));
+    await fetch('code', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ code: $('code').value.trim() }) });
+  };
+</script>
+</body></html>

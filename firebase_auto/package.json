@@ -1,0 +1,8 @@
+{
+  "name": "firebase-auto-signin",
+  "version": "0.1.0",
+  "private": true,
+  "dependencies": {
+    "playwright": "1.49.0"
+  }
+}
