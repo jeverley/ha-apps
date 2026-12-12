@@ -19,6 +19,8 @@ const PORT = parseInt(process.env.PORT || "8099", 10);
 const HEADLESS = process.env.HEADLESS !== "0";
 const SHARE_FILE = "/share/firebase_refresh_token.txt";
 const LOG_FILE = "/share/firebase_auto.log";
+const VIEWPORT = { width: 400, height: 640 };
+const INTERACTIVE_MS = 5 * 60 * 1000;
 
 const UI = safeRead("ui.html");
 const SIGNIN = safeRead("signin.html");
@@ -115,6 +117,7 @@ async function pollUntil(statuses, timeoutMs) {
 }
 
 async function startSignIn(email, password) {
+  await cleanup();
   session = { status: "starting", token: null, error: null };
   log("startSignIn requested");
   try {
@@ -125,17 +128,19 @@ async function startSignIn(email, password) {
         args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"],
       });
     }
-    page = await browser.newPage();
+    page = await browser.newPage({ viewport: VIEWPORT });
     await page.goto(`http://localhost:${PORT}/signin`, { waitUntil: "load", timeout: 20000 });
     await page.waitForFunction(() => window.__ready === true, { timeout: 15000 });
     session.status = "running";
     await page.evaluate(({ e, p }) => window.startSignIn(e, p), { e: email, p: password });
+    // The user now solves the visible reCAPTCHA through /frame and /click.
+    session.status = "interactive";
 
-    const st = await pollUntil(["sms_sent", "token", "error"], 60000);
+    const st = await pollUntil(["sms_sent", "token", "error"], INTERACTIVE_MS);
     if (!st) {
-      session.status = "challenged";
-      session.error = "Invisible reCAPTCHA did not pass within 60s (most likely challenged).";
-      log("challenged: no state transition within 60s");
+      session.status = "error";
+      session.error = "Timed out waiting for the reCAPTCHA to be completed.";
+      log("timed out in interactive step");
       await cleanup();
       return;
     }
@@ -203,6 +208,23 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, "application/json", JSON.stringify(diag, null, 2));
   if (req.method === "GET" && url === "/log")
     return send(res, 200, "text/plain; charset=utf-8", logBuf.join("\n"));
+  if (req.method === "GET" && url === "/frame") {
+    if (!page) return send(res, 404, "text/plain", "no page");
+    try {
+      const img = await page.screenshot({ type: "jpeg", quality: 70 });
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "no-store" });
+      return res.end(img);
+    } catch (e) { return send(res, 500, "text/plain", String(e)); }
+  }
+  if (req.method === "POST" && url === "/click") {
+    const b = await body(req);
+    if (!page) return send(res, 409, "application/json", '{"ok":false}');
+    const x = Number(b.x), y = Number(b.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return send(res, 400, "application/json", '{"ok":false}');
+    try { await page.mouse.click(x, y); log("click", Math.round(x), Math.round(y)); }
+    catch (e) { log("click error:", String(e)); }
+    return send(res, 200, "application/json", '{"ok":true}');
+  }
   if (req.method === "POST" && url === "/start") {
     const b = await body(req);
     send(res, 200, "application/json", '{"ok":true}');

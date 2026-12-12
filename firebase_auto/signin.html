@@ -1,12 +1,21 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>signin</title></head>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>signin</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:12px;font-size:16px;color:#1b1b1b}
+  #msg{margin:0 0 12px}
+</style></head>
 <body>
+<p id="msg">Waiting for sign-in...</p>
 <div id="recaptcha"></div>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script>
   // Driven by the add-on via Playwright. Exposes state on window.* and two
-  // entry points: startSignIn(email, password) and submitCode(code).
+  // entry points: startSignIn(email, password) and submitCode(code). The user
+  // solves the visible reCAPTCHA through the add-on's relayed view.
   window.__ready = false;
   window.__state = "idle";   // idle|running|sms_sent|verifying|token|error
   window.__token = null;
@@ -18,37 +27,36 @@
     projectId: "opencharge-mobile-app-e376b"
   };
 
+  function msg(t){ document.getElementById("msg").textContent = t; }
   function fail(prefix, err) {
     window.__error = prefix + " " + ((err && err.code) ? err.code : "") + " " + ((err && err.message) ? err.message : String(err));
     window.__state = "error";
+    msg(window.__error);
   }
 
   var auth, verifier, resolver = null, vid = null;
   try {
     firebase.initializeApp(CONFIG);
     auth = firebase.auth();
-    // Invisible reCAPTCHA: runs automatically during verifyPhoneNumber and may
-    // pass with no interaction on a low-risk session.
-    verifier = new firebase.auth.RecaptchaVerifier("recaptcha", { size: "invisible" });
+    // Visible reCAPTCHA: a checkbox plus any image challenge, solved by the user.
+    verifier = new firebase.auth.RecaptchaVerifier("recaptcha", { size: "normal" });
     window.__ready = true;
   } catch (e) { fail("init", e); }
 
   window.startSignIn = function (email, password) {
     window.__state = "running";
+    msg("Signing in...");
     auth.signInWithEmailAndPassword(email, password).then(function (cred) {
       window.__token = cred.user.refreshToken;   // account without MFA
       window.__state = "token";
     }).catch(function (err) {
-      if (err.code === "auth/multi-factor-auth-required") {
-        resolver = err.resolver;
-        var hint = resolver.hints[0];
-        var provider = new firebase.auth.PhoneAuthProvider();
-        provider.verifyPhoneNumber({ multiFactorHint: hint, session: resolver.session }, verifier)
-          .then(function (id) { vid = id; window.__state = "sms_sent"; })
-          .catch(function (e) { fail("sms", e); });
-      } else {
-        fail("signin", err);
-      }
+      if (err.code !== "auth/multi-factor-auth-required") { fail("signin", err); return; }
+      resolver = err.resolver;
+      msg("Tick the box below, then solve any challenge.");
+      var provider = new firebase.auth.PhoneAuthProvider();
+      provider.verifyPhoneNumber({ multiFactorHint: resolver.hints[0], session: resolver.session }, verifier)
+        .then(function (id) { vid = id; window.__state = "sms_sent"; msg("Text sent."); })
+        .catch(function (e) { fail("sms", e); });
     });
   };
 

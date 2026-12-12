@@ -1,7 +1,7 @@
 name: Firebase Sign-in (automatic, prototype)
-version: "0.1.2"
+version: "0.2.0"
 slug: firebase_auto
-description: Headless in-container Firebase sign-in - invisible reCAPTCHA long-shot, no streaming (Pod Point)
+description: In-container Firebase sign-in with a tap-relayed live view for the reCAPTCHA (Pod Point)
 url: https://github.com/jeverley/ha-apps
 arch:
   - aarch64
