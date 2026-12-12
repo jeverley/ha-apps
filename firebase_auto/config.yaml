@@ -1,5 +1,5 @@
 name: Firebase Sign-in (automatic, prototype)
-version: "0.2.0"
+version: "0.2.1"
 slug: firebase_auto
 description: In-container Firebase sign-in with a tap-relayed live view for the reCAPTCHA (Pod Point)
 url: https://github.com/jeverley/ha-apps

@@ -53,6 +53,10 @@
       if (err.code !== "auth/multi-factor-auth-required") { fail("signin", err); return; }
       resolver = err.resolver;
       msg("Tick the box below, then solve any challenge.");
+      console.log("mfa required, hints=" + resolver.hints.length);
+      verifier.render()
+        .then(function (id) { console.log("recaptcha rendered id=" + id); })
+        .catch(function (e) { console.log("recaptcha render failed " + (e && e.code) + " " + (e && e.message)); msg("reCAPTCHA failed to load: " + (e && e.message)); });
       var provider = new firebase.auth.PhoneAuthProvider();
       provider.verifyPhoneNumber({ multiFactorHint: resolver.hints[0], session: resolver.session }, verifier)
         .then(function (id) { vid = id; window.__state = "sms_sent"; msg("Text sent."); })

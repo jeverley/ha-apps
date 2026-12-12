@@ -129,6 +129,18 @@ async function startSignIn(email, password) {
       });
     }
     page = await browser.newPage({ viewport: VIEWPORT });
+    page.on("console", (m) => log("console", m.type(), m.text()));
+    page.on("pageerror", (e) => log("pageerror", e.message));
+    page.on("requestfailed", (r) => log("reqfail", r.url().slice(0, 160), r.failure() && r.failure().errorText));
+    page.on("response", async (r) => {
+      const u = r.url();
+      if (!/identitytoolkit|securetoken|recaptcha\/api2/.test(u)) return;
+      let bodyNote = "";
+      if (r.status() >= 400 && /identitytoolkit|securetoken/.test(u)) {
+        try { bodyNote = " body=" + (await r.text()).slice(0, 400); } catch (e) {}
+      }
+      log("resp", r.status(), u.slice(0, 120), bodyNote);
+    });
     await page.goto(`http://localhost:${PORT}/signin`, { waitUntil: "load", timeout: 20000 });
     await page.waitForFunction(() => window.__ready === true, { timeout: 15000 });
     session.status = "running";
@@ -214,6 +226,19 @@ const server = http.createServer(async (req, res) => {
       const img = await page.screenshot({ type: "jpeg", quality: 70 });
       res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "no-store" });
       return res.end(img);
+    } catch (e) { return send(res, 500, "text/plain", String(e)); }
+  }
+  if (req.method === "GET" && url === "/dom") {
+    if (!page) return send(res, 404, "text/plain", "no page");
+    try {
+      const d = await page.evaluate(() => ({
+        state: window.__state,
+        error: window.__error,
+        iframes: Array.from(document.querySelectorAll("iframe")).map((f) => ({ src: f.src.slice(0, 200), w: f.offsetWidth, h: f.offsetHeight })),
+        recaptchaHtml: (document.getElementById("recaptcha") || {}).innerHTML ? document.getElementById("recaptcha").innerHTML.slice(0, 1500) : "",
+        grecaptcha: typeof window.grecaptcha,
+      }));
+      return send(res, 200, "application/json", JSON.stringify(d, null, 2));
     } catch (e) { return send(res, 500, "text/plain", String(e)); }
   }
   if (req.method === "POST" && url === "/click") {
